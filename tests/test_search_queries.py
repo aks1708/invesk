@@ -1,4 +1,4 @@
-"""Focused tests split from test_search.py."""
+"""Exa query construction and result mapping tests."""
 
 import pytest
 

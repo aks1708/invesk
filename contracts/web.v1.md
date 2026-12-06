@@ -1,4 +1,4 @@
-# Contract: local browser API — contract version 3
+# Contract: local browser API — contract version 4
 
 Producer: `src.web.app`. Consumer: the React frontend in `frontend/`. This is an
 HTTP boundary over the existing report pipeline and Q&A logic. Q&A may use the
@@ -70,13 +70,8 @@ On success the response also includes:
 
 - `report`: the complete, unmodified `report.md` Markdown string, rendered by
   the frontend;
-- `profile`: the saved `fund_profile.json` object;
-- `articles`: every saved `news.json` item in stored order, with its stable
-  1-based `source_number`, `title`, `url`, `source`, `published`, `summary`,
-  and `content` fields.
+- `profile`: the saved `fund_profile.json` object.
 
-The frontend searches and browses this saved article list locally. Search
-results and selected articles do not narrow or mutate the corpus used by Q&A.
 Unknown run IDs return HTTP `404`.
 
 ### `GET /api/runs/{run_id}/qa-status`
@@ -175,11 +170,10 @@ The next server process does not automatically reopen runs from disk.
 
 Q&A reads the complete collected `news.json` corpus and uses the Ollama chat
 boundary. Only when Ollama determines that this evidence is insufficient does
-it make one Exa web search, if configured. Article search/browsing remains
-local and never uses Exa. Web results are transient and are not persisted.
-Saved article content is stored full-length (no 10000-char cap at ingest per FR3
-search options with max_characters=None); per-article content is available in
-its entirety for Q&A and article browser.
+it make one Exa web search, if configured. Web results are transient and are
+not persisted. Saved article content is stored full-length (no 10000-character
+cap at ingest per FR3 search options with `max_characters=None`) for Q&A
+retrieval.
 
 ## Frontend hosting
 

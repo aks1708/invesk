@@ -1,4 +1,4 @@
-"""Structured JSONL event stream (PRD §16, constitution P6).
+"""Structured JSONL event stream (PRD §15).
 
 Every run writes one JSON object per line to its `events.jsonl` artifact;
 the schema is versioned in `contracts/events.v1.md`. There are no other
@@ -60,7 +60,7 @@ class EventEmitter:
         """Append one contract-valid record to the sink (contracts/events.v1.md).
 
         Rejects an unknown event name or a missing required field with
-        `ValueError`: the stream is the audit trail (P6), so a malformed
+        `ValueError`: the stream is the audit trail, so a malformed
         record must never be written — better a loud failure than a silent
         gap in the audit trail.
         """

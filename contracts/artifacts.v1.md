@@ -19,12 +19,14 @@ run with exit `1`; the sequence is not an atomic transaction.
 Plain human-readable Markdown, returned by the browser API and rendered by the
 frontend:
 
-- `# <fund name> (Currency: <currency>)` title, followed by generated-at
-  (UTC, formatted `DD-MM-YYYY HH:MM`) as plain text.
+- `# <fund name>` title, followed by `Generated: <DD-MM-YYYY>` in UTC.
 - `## Financial health` — metric values assembled directly from
   `FundProfile` (not LLM analysis).
-- `## Company insights` and `## Sector insights` — the validated FR4
-  `ReportSections` verbatim, written in simple language for a general reader.
+- `## Company insights` and `## Sector insights` — validated FR4 insight
+  entries, each rendered with its name, fund weight, text, and numbered
+  citations. Names and weights come from `FundProfile`; generated insight
+  bodies are rendered as plain text so their content cannot create Markdown
+  links or formatting. If a section has no relevant news, it says so.
 - `## Data gaps` — one bullet per `FundProfile.gaps` entry; the section is
   omitted when there are none.
 - `## Sources` — one numbered entry per cited `NewsItem`, with the number

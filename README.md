@@ -21,8 +21,7 @@ For a fund you name, Invesk:
 2. Searches recent news about the largest holdings and sectors.
 3. Uses Gemma 4 through Ollama to explain relevant company and sector
    developments in plain language, with numbered citations to sources.
-4. Shows the report and a run-scoped chat together in the browser, and lets you
-   search all articles collected for that run.
+4. Shows the report and a run-scoped chat together in the browser.
 5. Grounds follow-up questions in the run's saved news first, with a web-search
    fallback when those sources are insufficient.
 
@@ -65,8 +64,6 @@ artifacts are saved under `output/`.
 ## Run Invesk in your browser
 
 The browser app generates a report and opens a run-scoped chat automatically.
-It also lets you search and read all articles collected for that run; searching
-the article list does not make new web requests.
 As you type at least two characters in the fund field, Yahoo fund suggestions
 appear. Use the up and down arrow keys to choose a suggestion, or click one;
 **Analyze fund** is enabled after you choose a match. If no suggestions are
@@ -165,7 +162,7 @@ and an Ollama Cloud sign-in:
 The external boundaries and saved run formats are documented in the contracts
 below. A contract document's version is separate from payload schema versions;
 for example, the Q&A and events contracts are v3, the browser API contract is
-v3, and the event payload schema remains v2.
+v4, and the event payload schema remains v2.
 
 - [Yahoo Finance fund data](contracts/yahoo.v1.md)
 - [Exa news search](contracts/exa.v1.md)

@@ -14,11 +14,10 @@ from src.core.models import FundProfile, NewsItem, ReportSections
 PROFILE_SCHEMA_VERSION: Final[int] = 3
 NEWS_SCHEMA_VERSION: Final[int] = 2
 
-_CITATION_RE: Final[re.Pattern[str]] = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
 def _format_report_timestamp(moment: datetime) -> str:
-    """Render the report time as UTC in day-month-year, minute precision."""
-    return moment.astimezone(timezone.utc).strftime("%d-%m-%Y %H:%M")
+    """Render the report date as UTC in day-month-year format."""
+    return moment.astimezone(timezone.utc).strftime("%d-%m-%Y")
 
 
 def _cited_source_numbers(sections: ReportSections) -> set[int]:
@@ -28,10 +27,29 @@ def _cited_source_numbers(sections: ReportSections) -> set[int]:
     the numbers refer to positions in the full news list.
     """
     cited: set[int] = set()
-    for text in (sections.company_insights, sections.sector_insights):
-        for match in _CITATION_RE.finditer(text):
-            cited.update(int(number) for number in match.group(1).split(","))
+    for insights in (sections.company_insights, sections.sector_insights):
+        for insight in insights:
+            cited.update(insight.citations)
     return cited
+
+
+def _render_insights(insights) -> str:
+    if not insights:
+        return "No relevant news was found for this section."
+
+    def body_text(text: str) -> str:
+        """Keep generated prose from becoming report Markdown or source links."""
+        plain = re.sub(r"https?://\S+", "", text, flags=re.IGNORECASE)
+        plain = re.sub(r"\[\d+(?:\s*,\s*\d+)*\]\s*\(?", "", plain)
+        plain = " ".join(plain.split())
+        return re.sub(r"([\\`*_{}\[\]<>#+.()!|~-])", r"\\\1", plain)
+
+    return "\n\n".join(
+        f"**{body_text(item.name)}** (**{body_text(item.weight)}** weight): "
+        f"{body_text(item.text)} "
+        f"[{', '.join(map(str, item.citations))}]"
+        for item in insights
+    )
 
 
 def render_report(
@@ -43,7 +61,7 @@ def render_report(
 ) -> str:
     """FundProfile + NewsItem[] + ReportSections → the markdown report."""
     lines = [
-        f"# {profile.name} (Currency: {profile.currency or 'Unknown'})",
+        f"# {profile.name}",
         "",
         f"Generated: {_format_report_timestamp(generated_at)}",
         "",
@@ -51,10 +69,10 @@ def render_report(
         _financial_health_text(profile),
         "",
         "## Company insights\n",
-        sections.company_insights,
+        _render_insights(sections.company_insights),
         "",
         "## Sector insights\n",
-        sections.sector_insights,
+        _render_insights(sections.sector_insights),
     ]
     if profile.gaps:
         lines += ["", "## Data gaps"]
@@ -203,7 +221,7 @@ def _metric_label(key: str) -> str:
 def _overview_display(
     overview: Mapping[str, float | int | str],
 ) -> dict[str, str]:
-    """Overview metrics → the artifact's formatted strings (schema 2).
+    """Overview metrics → formatted strings for the report.
 
     Ratios read as percents (FR2 stores them as percent values), amounts as
     magnitude words (2.15 billion); anything else passes through as text.

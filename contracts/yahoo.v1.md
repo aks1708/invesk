@@ -9,11 +9,11 @@ no REST code and no API key (PRD §9).
 
 | Step | Call | Notes |
 | --- | --- | --- |
-| 1 | `yfinance.Search(fund, max_results=5).quotes` | List of quote dicts. Empty list ⇒ not found. |
-| 2 | Filter | First quote whose `quoteType` is `ETF` or `MUTUALFUND` **and** that has a non-empty `symbol`. Other quote types are skipped. Exception: when the requested name explicitly says ETF, a matching `EQUITY` quote may be tried only as a fallback after `funds_data` reports `No Fund data found`; its `Ticker.info.quoteType` must verify as `ETF` before use. |
+| 1 | `yfinance.Search(fund, max_results=5).quotes` | List of quote dicts. Prefer a supported quote with a matching fund name. |
+| 2 | Fallback | If name search has no supported match, use Yahoo's fund-family screener to find a matching ETF or mutual-fund quote. Keep the screener quote's `symbol` and `quoteType`. |
 | 3 | No match | `FundNotFoundError` → `run_failed` `fund_not_found`. |
 
-Quote fields used: `symbol`, `longname`, `quoteType`; the guarded fallback also checks matching name tokens and `Ticker.info.quoteType`.
+Quote fields used: `symbol`, `longname`, `longName`, `shortname`, `shortName`, `quoteType`.
 
 ## Fetch: ticker → fund data
 
@@ -25,11 +25,11 @@ Quote fields used: `symbol`, `longname`, `quoteType`; the guarded fallback also 
 | `…funds_data.fund_operations` | DataFrame indexed by attribute (`Annual Report Expense Ratio`, `Annual Holdings Turnover`, `Total Net Assets`), one column per symbol plus a category average | `overview` fallbacks: `expenseRatio`, `annualHoldingsTurnover` (never overrides `info`; `Total Net Assets` is never read — its units are unverifiable) |
 | `…funds_data.fund_overview` | Dict of `categoryName`, `family`, `legalType` | `overview.category`; `family` fallback when `info.fundFamily` is absent (it is, for most funds) |
 
-If Yahoo search returns a stale mutual-fund share class with no fund data,
-the adapter can retry a matching ETF result that Yahoo mislabeled `EQUITY`;
-the quote's `info.quoteType` must confirm it is an ETF. Other exceptions from
-these calls (HTTPError, timeout, parse failure) become `ExtractionError` →
-`run_failed` `yahoo_unavailable`.
+Only `ETF` and `MUTUALFUND` quotes from Yahoo search or the fund-family
+screener are handled. If neither source returns a matching quote, the run
+fails with `FundNotFoundError`. Other exceptions from the data calls
+(HTTPError, timeout, parse failure) become `ExtractionError` → `run_failed`
+`yahoo_unavailable`. Every screener request emits `yahoo.search` instrumentation.
 
 ## Boundary adapter normalization (Yahoo formats → FundProfile)
 
@@ -96,8 +96,7 @@ omitted. A successful search that finds no fund is still `status=ok`; the
 
 ## Rate limits / fragility
 
-One run normally makes 2 Yahoo lookups (search + quote summary); the guarded
-stale-share-class fallback may query quote summary for a second symbol. No
-rate limiting is configured in v1. Yahoo rate limits and scraping fragility
-remain operational risks (PRD §16); restore the previous working version if
-the boundary breaks.
+One run makes a quote search, may make one or more fund-family screener
+requests when search has no supported match, and then fetches the resolved
+quote summary. No rate limiting is configured in v1. Yahoo rate limits and
+scraping fragility remain operational risks (PRD §16).

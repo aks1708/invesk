@@ -71,13 +71,9 @@ def _events():
     )
 
 
-def test_extract_fund_uses_verified_etf_when_legacy_share_class_has_no_fund_data():
-    profile = extract_fund(FUND_NAME, yf=_Yahoo(), events=_events())
-
-    assert profile.ticker == "LGDS"
-    assert profile.name == FUND_NAME
-    assert profile.sector_weights == {"Technology": 50.0}
-    assert profile.family == "JPMorgan"
+def test_extract_fund_does_not_use_equity_quote_when_mutual_fund_has_no_data():
+    with pytest.raises(ExtractionError, match="No Fund data found"):
+        extract_fund(FUND_NAME, yf=_Yahoo(), events=_events())
 
 
 def test_extract_fund_does_not_hide_other_fund_data_errors():

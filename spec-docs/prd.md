@@ -34,8 +34,7 @@ Vanguard FTSE 250); Invesk then:
    chat but is not sent to the Q&A model.
 
 When a report succeeds, the browser displays it alongside a chat initialized
-from that run. The user can also search and browse the news articles collected
-for that run.
+from that run.
 
 The report output informs decisions — it is not personalized financial advice,
 and it is never a dump of random news articles. Q&A starts with artifacts
@@ -118,20 +117,15 @@ Browser ──▶ FastAPI ──▶ report pipeline ──▶ saved run artifact
 News search and semantic dedupe are separate stages: dedupe runs in-process
 over the collected `NewsItem[]`, never calls Exa again, and finishes before
 synthesis and artifact writing. The stored article text remains in its original
-Markdown form for report artifacts, article browsing, and Q&A retrieval.
+Markdown form for report artifacts and Q&A retrieval.
 
 Browser flow:
 
 ```
-Browser: fund form ──▶ run report pipeline ──▶ successful run artifacts
-                                               │
-                       ┌───────────────────────┴──────────────────────┐
-                       ▼                                              ▼
-                Render report                              Initialize chat context
-                                                         (profile + news;
-                                                          report display only)
-                       │                                              │
-                       └──────── Search/browse saved news ────────────┘
+Browser fund form ──▶ report pipeline ──▶ saved run artifacts
+                                           ├─ render report
+                                           └─ initialize chat (profile + news;
+                                              report display only)
 ```
 
 - Pipeline stages are plain function calls from the composition root and pass
@@ -151,16 +145,14 @@ Browser: fund form ──▶ run report pipeline ──▶ successful run artifa
 | --- | --- |
 | `src.core` | Shared configuration, events, models, and report-stage orchestration |
 | `src.fund_suggestions` | Yahoo-backed fund-name suggestions for the browser interface |
-| `models` | `FundProfile`, `NewsItem`, report-section entities with validation |
-| `extraction` | yfinance client and boundary adapter → `FundProfile` |
-| `search` | Build Exa queries from top holdings and sector weights; run parallel; dedupe by URL and cap |
-| `dedupe` | Embed collected articles, remove semantic duplicates, merge related entities, keep one representative per story |
-| `synthesis` | Prompt building, Ollama client, structured-response parsing (one retry) |
-| `report` | Render sections into markdown; write artifacts |
-| `qa` | Load a completed run; retrieve run evidence; conditionally search the web; answer with validated citations and show supporting evidence |
-| `events` | Emit JSONL events for every stage |
-| `web` | Provide the local HTTP API for background report runs, progress, run artifacts, and multi-turn Q&A |
-| `frontend` | Collect a fund name, show pipeline progress and report, initialize run-scoped chat on success, and search/browse that run's saved news |
+| `src.extraction` | yfinance client and boundary adapter → `FundProfile` |
+| `src.search` | Build Exa queries from top holdings and sector weights; run parallel; dedupe by URL and cap |
+| `src.dedupe` | Embed collected articles, remove semantic duplicates, merge related entities, keep one representative per story |
+| `src.synthesis` | Prompt building, Ollama client, structured-response parsing (one retry) |
+| `src.reporting` | Render sections into Markdown; write artifacts |
+| `src.qa` | Load a completed run; retrieve run evidence; conditionally search the web; answer with validated citations and show supporting evidence |
+| `src.web` | Provide the local HTTP API for background report runs, progress, run artifacts, and multi-turn Q&A |
+| `frontend` | Collect a fund name, show pipeline progress and report, and initialize run-scoped chat on success |
 
 ## 8. External Interface Contracts
 
@@ -175,7 +167,7 @@ versions are independent of payload schema versions.
 | Exa | `Exa.search()` SDK | `x-api-key` header | Parallel report news queries; one conditional Q&A web search on insufficiency |
 | Ollama embeddings | `embed` (ollama Python client) | Local Ollama daemon; no key | Semantic news deduplication (FR3b) ([contract v1](../contracts/ollama_embed.v1.md)) |
 | Yahoo Finance (yfinance) | Library call (ticker lookup + fund fields) | None | yfinance pinned in `pyproject.toml`; field mapping versioned in `contracts/` |
-| Local browser API | `/api/runs`, `/api/runs/{id}/questions`, `/api/runs/{id}/chat/reset` (HTTP) | None; bound to localhost | Browser-to-Python contract ([contract v3](../contracts/web.v1.md)) |
+| Local browser API | `/api/runs`, `/api/runs/{id}/questions`, `/api/runs/{id}/chat/reset` (HTTP) | None; bound to localhost | Browser-to-Python contract ([contract v4](../contracts/web.v1.md)) |
 
 The Q&A response contract fixes the answer, citation, and refusal schema so
 the session can validate model output. Conditional web results are transient:
@@ -304,21 +296,28 @@ and source-grounded reasoning cite supplied news. Financial and industry terms
 are briefly explained in plain language at first use, within the relevant
 insight so the explanation connects to its company/sector context and why the
 development matters; avoid detached glossary-style definitions. Acronyms are
-spelled out at first use. Source citations in the structured response use
-stable tokens attached to supplied news items. FR4 validates that tokens refer
-only to items included in the prompt and maps them to the corresponding
-numbered source entries; unknown tokens and missing section citations are
-malformed. This validates citation references, not whether a source
-substantively supports each claim. At most the top few news items per entity
-are fed to the prompt, and the reply is bounded so it fits the model's output
-window. Malformed output → one corrective retry, then the run fails.
+spelled out at first use. Code selects up to five searched holdings and up to
+five searched sectors in fund-weight order, then supplies their fixed IDs,
+names, weights, and eligible evidence tokens to the model. The model returns
+only each target's plain body text and its supporting source tokens; code
+builds the `Insight` objects and report formatting. FR4 validates that each
+target appears once and that its citations refer only to evidence supplied for
+that target. Unknown tokens and missing citations are malformed. Link syntax,
+URLs, citation markers, and code formatting in the body are stripped before
+report generation; a body that is empty after cleanup triggers the corrective
+retry. An empty insight list is valid when its section has no targets. Citation
+validation checks references, not whether a source substantively supports each
+claim. At most
+the top few news items per entity are fed to the prompt, and the reply is
+bounded so it fits the model's output window. Malformed output → one corrective
+retry, then the run fails.
 
 **FR5 — Report generation.** Validated insights plus `FundProfile` → the report
 displayed in the browser and written to `output/<fund-slug>/<run_id>/report.md`
 with the §9 artifact set. FR5 presents available fund-level metrics directly
 from `FundProfile`; it does not infer a financial health assessment. Report
-metadata shows the fund name and currency, and a UTC timestamp formatted
-`DD-MM-YYYY HH:MM`. Inline citations use numbered
+metadata shows the fund name and a UTC generated date formatted
+`DD-MM-YYYY`. Inline citations use numbered
 markers (`[1]`, `[2]`, …) that map to the corresponding numbered entries in
 the report's Sources list. Only sources actually cited in the insight sections
 appear in that list; collected but uncited items stay in `news.json` and are
@@ -348,8 +347,8 @@ search using the rewritten search query (or a fallback query from recent user
 questions), obtains supporting web passages, and combines them with the
 saved-source candidates before asking Gemma 4 to answer.
 A sufficient answer from the run corpus does not trigger web search. Search
-results are transient Q&A evidence: they do not modify `news.json`, the report,
-or the article browser. If the saved sources and any web results do not support
+results are transient Q&A evidence: they do not modify `news.json` or the report.
+If the saved sources and any web results do not support
 the user's intent, Q&A marks the answer insufficient rather than filling fund-,
 company-, event-, or transaction-specific gaps from model knowledge. It may use
 clearly labeled general background to explain concepts or typical mechanisms,
@@ -390,8 +389,8 @@ recent-question query. A failed answer turn does not end the session.
 Conversation history is in-memory for the session; persistence is an open
 question (§16).
 
-**FR8 — Web report, chat, and article search.** The React/TypeScript browser
-frontend uses shadcn/ui-style components and a local FastAPI API to expose the
+**FR8 — Web report and chat.** The React/TypeScript browser frontend uses
+shadcn/ui-style components and a local FastAPI API to expose the
 existing report-generation and Q&A behavior. As the user types at least two
 characters, the frontend shows up to six best-effort Yahoo fund-name
 suggestions, matching the fund-only filter. The up and down arrow
@@ -399,29 +398,21 @@ keys navigate the selection; the user must choose a suggestion before analysis
 when matches are available. If no suggestions are available, analysis can use
 the typed name. The user can see live stage progress and failure state, and view
 the report when generation succeeds. A successful run automatically
-initializes its chat from that run's
-  `fund_profile.json` and `news.json`; the displayed report is excluded from
-  chat context. The user does not select a run directory. The chat preserves
+initializes its chat from that run's `fund_profile.json` and `news.json`; the
+displayed report is excluded from chat context. The user does not select a run
+directory. The chat preserves
 FR7's multi-turn history, evidence retrieval, source numbering, citations,
-supporting passages, conditional web fallback, and refusal behavior.
-
-The user can search and browse the collected articles for the active run,
-including articles not cited in the report. Article search operates on the
-saved `news.json` corpus (title, source, date, summary, and stored article text)
-and does not make new Exa or Yahoo calls or modify the corpus. Chat retrieval
-remains over the full run corpus, independent of the article list's current
-search/filter state. Chat may use the FR7 web fallback after run evidence proves
-insufficient; those transient results do not enter the article list or saved
-corpus. A failed or incomplete report run does not start a chat.
+supporting passages, conditional web fallback, and refusal behavior. The saved
+news corpus remains available to Q&A but is not exposed as a separate article
+browser. A failed or incomplete report run does not start a chat.
 
 The chat window provides a **Reset Chat** action. Resetting clears the visible
 conversation and the server-side conversation history used for follow-up
 questions and web searches. It retains the analyst system instructions and the
 active run's fund profile context; the full saved news corpus remains available
 for retrieval. The displayed report is not part of the conversation context.
-Reset does not delete run artifacts, alter the article browser, or start new
-research. Fund profile details remain orientation context, not citable
-evidence, as specified by FR7.
+Reset does not delete run artifacts or start new research. Fund profile details
+remain orientation context, not citable evidence, as specified by FR7.
 
 Run artifacts and progress are stored under `output/`; active run registration
 and chat history are in memory, so restarting the web server ends the session
@@ -433,10 +424,10 @@ and appropriately secured hosting configuration.
 
 | Category | Requirement | Measurement |
 | --- | --- | --- |
-| Performance | Typical fund → report in ≤ 5 min wall clock | Timed runs on 3 sample funds |
-| Semantic dedupe | ≤ 50 articles embedded and compared in ≤ 60 s on a laptop CPU; no additional paid provider calls | Timed on 3 sample funds |
+| Performance | Typical fund → report in ≤ 5 min wall clock | Track report runs across representative funds |
+| Semantic dedupe | ≤ 50 articles embedded and compared in ≤ 60 s on a laptop CPU; no additional paid provider calls | Track dedupe time across representative runs |
 | Q&A retrieval | Lexical retrieval returns supporting passages for representative factual and exact-number questions | Measure recall and citation support on an annotated query set |
-| Q&A latency | Sufficient local evidence uses lexical retrieval and one answer-generation call (plus a rewrite call for follow-ups); only insufficient turns make one Exa search and a second answer-generation call | Timed turns on 3 saved runs |
+| Q&A latency | Sufficient local evidence uses lexical retrieval and one answer-generation call (plus a rewrite call for follow-ups); only insufficient turns make one Exa search and a second answer-generation call | Track turns across representative saved runs |
 | Observability | Structured events at every stage boundary | Event presence in `events.jsonl` |
 | Security | No secrets in logs, reports, or the repository | Secret scan before each PR |
 
@@ -488,9 +479,9 @@ with provider calls replaced by local fakes.
 - **Not in the default suite** — live provider calls. Two optional smoke tests
   call real Exa and Ollama boundaries (`pytest -m smoke`); they are excluded
   from routine runs.
-- **Performance** — timed runs on the 3 sample funds, including the dedupe
-  stage; timed Q&A turns on 3 saved runs; investigate anything above the
-  5-minute report budget.
+- **Performance** — track report generation time, including the dedupe stage,
+  and Q&A turn time on saved runs; investigate anything above the 5-minute
+  report budget.
 - **Security** — secret scanning; artifacts contain no keys.
 
 ## 14. Running the Project
@@ -525,8 +516,7 @@ Search caps and the total-failure degrade behavior are configuration.
   are documented in the events contract.
 - **Fields**: `run_id`, stage, timestamp on every event; `fund` on
   `run_started`; request IDs on external calls when the provider supplies one.
-- Events and run status are the instrumentation signals. Any future alerting
-  can build on the event stream.
+- Events and run status are the instrumentation signals.
 
 ## 16. Open Questions
 

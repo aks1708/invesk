@@ -15,8 +15,8 @@ rendering consumes those insights and the fund profile separately.
 
 ## Model
 
-`gemma4:cloud` — a module constant (`SYNTHESIS_MODEL`), not configuration
-(the Google boundary used `gemma-4-31b-it`). Passed as the
+`gemma4:cloud` — a module constant (`SYNTHESIS_MODEL`), not configuration.
+Passed as the
 `model` argument of every `chat` call.
 
 ## Auth
@@ -36,8 +36,7 @@ One `chat` call per attempt:
 | `messages` | `[{"role": "user", "content": <prompt>}]` | FR4 intentionally sends one user prompt containing the insights-only task, simple-language guidance, fund composition context, news, and output schema. This is independent of FR7's Q&A system/user message structure. |
 | `options` | `{"temperature": 0}` | Deterministic synthesis; the context window and generation cap stay at the server's defaults. No `format` (Gemma does not reliably support JSON mode), no tools, no thinking config. |
 
-Client options: `Client(timeout=120.0)` — the 120 s of the Google boundary's
-`GOOGLE_TIMEOUT_SECONDS`, in seconds. The composition root builds the client
+Client options: `Client(timeout=120.0)`. The composition root builds the client
 via `synthesis.ollama_client`, whose SDK import is deferred.
 
 ## Response (a `ChatResponse`)
@@ -96,12 +95,23 @@ Sections, in order:
    (full article, Markdown-style, no HTML tags; FR3 search options:
    `max_characters=None`, `verbosity=compact`); the prompt tells the model to draw on it for depth,
    paraphrasing rather than quoting wholesale. When news is empty (FR3 degrade
-   mode), the block says so and both insight sections must report it.
-6. Output schema: reply with ONLY one JSON object —
-   `{"company_insights": ..., "sector_insights": ...}` — no markdown,
-   no fences, no commentary; each value a non-empty English paragraph.
-    Only these two keys are allowed — never omit a key or leave one empty —
-    and the whole reply stays within about 1500 words, with several
+   mode), the block says so and both insight lists are empty; the report
+   renderer supplies the no-news message.
+6. Insight targets: deterministic code selects up to five searched holdings
+   and up to five searched sectors in fund-weight order, assigning stable
+   target IDs (`C1`… and `S1`…). Their names, weights, and eligible source
+   tokens are included in the prompt.
+7. Output schema: reply with ONLY one JSON object —
+   `{"company_insights": [...], "sector_insights": [...]}` — no markdown,
+   no fences, no commentary. Each list contains exactly one entry per supplied
+   target, in target order, with exactly `id`, `text`, and `citations`.
+   The model writes only plain body text and selects supporting source tokens;
+   it does not write names, weights, headings, links, URLs, or Markdown.
+   Citations are a non-empty list of exact `[S<n>]` tokens supplied for that
+   target. Lists are empty when there are no targets. Code maps each response
+   to its target and constructs the `Insight` dataclass and report formatting.
+   The whole reply stays within
+   about 1500 words, with several
      substantive sentences per company or sector. Use simple language and
      weave any necessary plain-language jargon explanation into the insight's
      context and reasoning rather than adding a separate definition.
@@ -160,23 +170,31 @@ malformed.
 | Check | Failure |
 | --- | --- |
 | Text parses to a JSON object | `synthesis_failed` after the retry |
-| Both insight keys present, each a non-empty trimmed string | `synthesis_failed` after the retry |
+| Both insight keys present as arrays; each entry has exactly `id`, `text`, and `citations`; text is plain and non-empty; every target occurs exactly once | `synthesis_failed` after the retry |
 | No fields beyond `company_insights` and `sector_insights` are present | `synthesis_failed` after the retry |
-| Every `[S<n>]` token refers to an item included in the prompt; when news was supplied, each section has at least one citation | `synthesis_failed` after the retry |
+| Every `S<n>` citation refers to a source supplied for that exact target; an empty array is accepted only when that section has no targets | `synthesis_failed` after the retry |
 
 Accepted source tokens are mapped to the matching 1-based position in the
 full deduplicated `NewsItem[]`, so `ReportSections` contains the final report
-markers (`[1]`, `[2]`, …). Multiple tokens may be grouped in one bracket pair
-(for example `[S2, S5]`); each token is validated and mapped independently.
-The validator checks citation references and presence, not whether the cited
-article substantively supports each claim.
+markers (`[1]`, `[2]`, …). The model returns citations as a list of tokens
+(for example `"citations": ["S2", "S5"]`); each token is validated and mapped
+independently. The validator checks citation references and presence, not
+whether the cited article substantively supports each claim. Link syntax,
+URLs, citation markers, and code formatting in a body are stripped at the
+boundary; a body that becomes empty after cleanup is malformed and triggers
+the corrective retry. The report renderer escapes the cleaned body as plain
+text.
 
 ## `ReportSections` entity
 
 | Field | Type | Notes |
 |---|---|---|
-| `company_insights` | string | Detailed news-based company insights, in clear language, with supported context, outlook, risks, and source citations |
-| `sector_insights` | string | Detailed news-based sector direction, trends, drivers, risks, and outlook in clear language, with source citations |
+| `company_insights` | `Insight[]` | Structured company insights with name, weight, text, and validated source numbers |
+| `sector_insights` | `Insight[]` | Structured sector insights with name, weight, text, and validated source numbers |
+
+`Insight` contains `name: str`, `weight: str`, `text: str`, and
+`citations: tuple[int, ...]`. The synthesis boundary accepts only non-empty
+citation lists whose source tokens were supplied in the prompt.
 
 Serialization is an FR5 artifact concern; FR4 passes the entity in-process
 only.
@@ -193,6 +211,5 @@ call. The stage then emits `stage_completed` `synthesis` with
 
 One run makes 1–2 Ollama calls after a successful search stage. A cloud
 model needs an authenticated Ollama session (`ollama signin`); otherwise the
-call fails and the run aborts (see Errors). If the
-boundary breaks, restore the previous working version; there are no
-synthesis knobs to reconfigure.
+call fails and the run aborts (see Errors). The synthesis request has no
+additional configuration knobs.

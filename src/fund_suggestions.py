@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 
 from src.extraction.profile import FUND_QUOTE_TYPES
@@ -14,6 +14,7 @@ SCREENER_PAGE_SIZE = 250
 MAX_INDEX_EXPANSIONS = 3
 
 Suggester = Callable[[str], list[str]]
+ExternalCall = Callable[[Callable[[], object]], object]
 
 # Ticker charset: no whitespace, no lowercase (e.g. `0P00017EQ6.L`).
 _SYMBOL_LIKE_RE = re.compile(r"[A-Z0-9][A-Z0-9.+\-^=]{0,11}\Z")
@@ -31,6 +32,17 @@ def _name_matches(name: str, query: str) -> bool:
     return bool(query_tokens) and all(
         any(query_token in name_token for name_token in name_tokens)
         for query_token in query_tokens
+    )
+
+
+def _resolver_name_matches(name: str, query: str) -> bool:
+    """Require full words, allowing an issuer acronym only when joined."""
+    query_tokens = _tokens(query)
+    name_tokens = _tokens(name)
+    joined_name = "".join(name_tokens)
+    return bool(query_tokens) and all(
+        token in name_tokens or (len(token) >= 6 and token in joined_name)
+        for token in query_tokens
     )
 
 
@@ -59,14 +71,147 @@ def _fund_name(quote: dict, query: str) -> str | None:
     return None
 
 
-def _family_names(yf: object) -> tuple[str, ...]:
+def _family_names(
+    yf: object,
+    *,
+    call: ExternalCall | None = None,
+    strict: bool = False,
+) -> tuple[str, ...]:
     """Yahoo's ETF screener exposes fund families shared by ETFs and funds."""
     try:
-        query = yf.ETFQuery("eq", ["region", "us"])  # type: ignore[attr-defined]
-        values = query.valid_values.get("fundfamilyname", ())
+        def load() -> tuple[str, ...]:
+            query = yf.ETFQuery("eq", ["region", "us"])  # type: ignore[attr-defined]
+            values = query.valid_values.get("fundfamilyname", ())
+            return tuple(sorted((str(value) for value in values), key=str.casefold))
+
+        return call(load) if call is not None else load()  # type: ignore[return-value]
     except Exception:
+        if strict:
+            raise
         return ()
-    return tuple(sorted((str(value) for value in values), key=str.casefold))
+
+
+def resolve_fund_quote(
+    yf: object,
+    query: str,
+    *,
+    call: ExternalCall | None = None,
+) -> Mapping[str, object] | None:
+    """Resolve a fund name from Yahoo's family screener when search misses.
+
+    Search results are usually the fastest name-to-symbol path. Yahoo's
+    screener is a useful second source because it indexes some funds by family
+    even when its relevance search returns no quote for the full fund name.
+    Only return a supported fund quote whose displayed name matches every
+    meaningful query token.
+    """
+    ignored = {"and", "class", "fund", "shares", "the"}
+    requested_etf = "etf" in _tokens(query)
+    query_tokens = tuple(
+        token
+        for token in _tokens(query)
+        if len(token) >= 3 and token not in ignored and token != "etf"
+    )
+    # A family name by itself is too broad to safely resolve to one symbol.
+    if len(query_tokens) < 2:
+        return None
+
+    def invoke(request: Callable[[], object]) -> object:
+        return call(request) if call is not None else request()
+
+    families = _family_names(yf, call=call, strict=True)
+    compact_query_tokens = tuple(token.replace(" ", "") for token in query_tokens)
+    matching_families = [
+        family
+        for family in families
+        if any(
+            token in "".join(_tokens(family)) for token in compact_query_tokens
+        )
+    ]
+
+    candidates: list[tuple[int, Mapping[str, object]]] = []
+    query_normalized = " ".join(_tokens(query))
+    for family in matching_families:
+        quote_types = ("ETF",) if requested_etf else ("ETF", "MUTUALFUND")
+        for quote_type in quote_types:
+            if quote_type == "ETF":
+                family_query = yf.ETFQuery(  # type: ignore[attr-defined]
+                    "eq", ["fundfamilyname", family]
+                )
+            else:
+                family_query = yf.FundQuery(  # type: ignore[attr-defined]
+                    "eq", ["exchange", "NAS"]
+                )
+                # Yahoo accepts fundfamilyname for mutual funds although
+                # yfinance's FundQuery validator does not expose the field.
+                family_query.operands[:] = ["fundfamilyname", family]
+
+            offset = 0
+            while True:
+                request = lambda q=family_query, o=offset: yf.screen(  # type: ignore[attr-defined]
+                    q, offset=o, size=SCREENER_PAGE_SIZE
+                )
+                page = invoke(request)
+                page = page if isinstance(page, dict) else {}
+                quotes = page.get("quotes") or []
+                for quote in quotes:
+                    if not isinstance(quote, Mapping):
+                        continue
+                    if not quote.get("symbol"):
+                        continue
+                    if str(quote.get("quoteType") or "").upper() != quote_type:
+                        continue
+                    names = [
+                        re.sub(r"\s+", " ", str(quote.get(field) or "")).strip()
+                        for field in ("longname", "longName", "shortname", "shortName")
+                    ]
+                    matching_names = [
+                        name
+                        for name in names
+                        if name and _resolver_name_matches(name, query)
+                    ]
+                    if not matching_names:
+                        continue
+                    name = min(
+                        matching_names,
+                        key=lambda candidate: abs(
+                            len(_tokens(candidate)) - len(_tokens(query))
+                        ),
+                    )
+                    normalized_name = " ".join(_tokens(name))
+                    quote_kind = str(quote.get("quoteType") or "").upper()
+                    if (
+                        normalized_name == query_normalized
+                        and quote_kind == "ETF"
+                    ):
+                        return quote
+                    extra_tokens = max(
+                        0,
+                        len(_tokens(name)) - len(_tokens(query)),
+                    )
+                    score = 1000 if normalized_name == query_normalized else 100 - extra_tokens
+                    if quote_kind == "ETF":
+                        score += 1
+                    candidates.append((score, quote))
+
+                total = page.get("total")
+                offset += len(quotes)
+                if (
+                    not quotes
+                    or len(quotes) < SCREENER_PAGE_SIZE
+                    or (total is not None and offset >= int(total))
+                ):
+                    break
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+    best_score = candidates[0][0]
+    best = [quote for score, quote in candidates if score == best_score]
+    best_symbols = {str(quote.get("symbol") or "") for quote in best}
+    if len(best_symbols) != 1:
+        return None
+    return best[0]
 
 
 def _screen_family(yf: object, family: str) -> list[str]:

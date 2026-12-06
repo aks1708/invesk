@@ -5,7 +5,7 @@ and this module renders it the way the prompt, the report, and
 `fund_profile.json` must read: `10%`, never `0.1`. Large amounts use
 magnitude words: `2148292608` reads as `2.15 billion`, `1000000` as
 `1 million`. Rounding is two decimals with trailing zeros stripped, so whole
-values stay whole (`1 million`, `10%`). Pure functions, no state (P3).
+values stay whole (`1 million`, `10%`). These are pure functions with no state.
 """
 
 from __future__ import annotations

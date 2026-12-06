@@ -13,14 +13,13 @@ from src.synthesis.synthesis_prompt import (
     CORRECTIVE_TEXT_LIMIT,
     MAX_ITEMS_PER_ENTITY,
     build_prompt,
+    build_insight_targets,
     corrective_prompt,
     news_for_prompt,
-    partition_news,
     request_messages,
     request_options,
 )
 from src.synthesis.synthesis_response import (
-    SECTION_KEYS,
     parse_sections,
     reply_text,
     usage_tokens,
@@ -42,7 +41,7 @@ class OllamaClient(Protocol):
 
 
 def ollama_client() -> OllamaClient:
-    """Construct the real client at the composition root (P3)."""
+    """Construct the real client at the composition root."""
     from ollama import Client
 
     return Client(timeout=OLLAMA_TIMEOUT_SECONDS)
@@ -80,8 +79,14 @@ def synthesize(
     prompt_source_numbers = {
         item.url: source_numbers[item.url] for item in prompt_news
     }
+    insight_targets = build_insight_targets(
+        profile, prompt_news, source_numbers=source_numbers
+    )
     prompt = build_prompt(
-        profile, prompt_news, source_numbers=prompt_source_numbers
+        profile,
+        prompt_news,
+        source_numbers=prompt_source_numbers,
+        insight_targets=insight_targets,
     )
     messages = request_messages(prompt)
     options = request_options()
@@ -129,7 +134,8 @@ def synthesize(
                     error_code="synthesis_failed",
                 )
             sections = parse_sections(
-                previous_text, source_numbers=prompt_source_numbers
+                previous_text,
+                insight_targets=insight_targets,
             )
             break
         except SynthesisError as exc:

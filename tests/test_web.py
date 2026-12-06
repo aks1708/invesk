@@ -38,8 +38,8 @@ class InlineExecutor:
 
 def write_run_artifacts(run_dir: Path) -> str:
     report = (
-        "# Sample Fund (Currency: USD)\n"
-        "Generated: 24-11-2026 00:00\n\n"
+        "# Sample Fund\n"
+        "Generated: 24-11-2026\n\n"
         "## Financial health\n\nA diversified fund.\n\n"
         "## Sources\n\n[Article](https://example.test/story)\n"
     )
@@ -98,7 +98,7 @@ def write_run_artifacts(run_dir: Path) -> str:
     return report
 
 
-def test_browser_run_opens_report_news_and_chat_without_a_run_path(
+def test_browser_run_opens_report_and_chat_without_a_run_path(
     tmp_path, monkeypatch
 ):
     manager = web_app.RunManager(tmp_path)
@@ -150,10 +150,8 @@ def test_browser_run_opens_report_news_and_chat_without_a_run_path(
     run_id = created.json()["id"]
     run = client.get(f"/api/runs/{run_id}").json()
     assert run["status"] == "succeeded"
-    assert run["report"].startswith("# Sample Fund (Currency: USD)")
+    assert run["report"].startswith("# Sample Fund\n")
     assert "\x1b[" not in run["report"]
-    assert [article["source_number"] for article in run["articles"]] == [1, 2]
-    assert run["articles"][1]["title"] == "Uncited industry outlook"
 
     answer = client.post(
         f"/api/runs/{run_id}/questions",
@@ -189,7 +187,7 @@ def test_browser_run_opens_report_news_and_chat_without_a_run_path(
     # Reset affects only chat continuity, not completed run artifacts.
     run_after_reset = client.get(f"/api/runs/{run_id}").json()
     assert run_after_reset["report"] == run["report"]
-    assert [article["source_number"] for article in run_after_reset["articles"]] == [1, 2]
+    assert run_after_reset["status"] == "succeeded"
 
 
 def test_browser_rejects_blank_fund_names():

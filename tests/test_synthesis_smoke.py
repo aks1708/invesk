@@ -58,5 +58,6 @@ def test_live_ollama_synthesizes_validated_sections():
     )
 
     assert isinstance(sections, ReportSections)
-    assert sections.company_insights.strip()
-    assert sections.sector_insights.strip()
+    # No news is supplied, so the structured response allows empty lists.
+    assert sections.company_insights == ()
+    assert sections.sector_insights == ()

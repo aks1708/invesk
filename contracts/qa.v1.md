@@ -311,8 +311,7 @@ contain it. Q&A loads `fund_profile.json` and `news.json`. Source numbers follow
 the stored news order; passages are built and ranked for each turn. Kept in
 memory: the conversation turns. Each turn stores the
 question, validated `QAResponse`, and passages supplied. History is not
-persisted; whether to add transcript persistence in a future release is an open
-product question (PRD §16).
+persisted (see PRD §16).
 
 ## Instrumentation
 
@@ -350,7 +349,7 @@ fields are specified in [`events.v1.md`](./events.v1.md) and enforced by
 
 - The saved corpus is frozen at run time. Conditional web search can retrieve
   newer or broader information, but its results are transient and are not
-  persisted or added to the article browser.
+  persisted or added to the saved corpus.
 - Saved article text is stored full-length (no 10000-character ingest cap; FR3
   requests `max_characters=None`); full content is available for Q&A retrieval
   and citations. Web result text has its own bounded retrieval budget.
@@ -360,4 +359,3 @@ fields are specified in [`events.v1.md`](./events.v1.md) and enforced by
 - An authenticated Ollama session (`ollama signin`) is required for answer
   generation. If that provider is unavailable, the current question fails;
   if query rewriting fails, a recent-question fallback is used.
-- If the boundary breaks, restore the previous working version.

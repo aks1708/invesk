@@ -22,7 +22,6 @@ import {
 import { Children, isValidElement, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Input } from "./components/ui/input";
@@ -31,12 +30,7 @@ import { Textarea } from "./components/ui/textarea";
 type Profile = {
   name: string;
   ticker: string;
-  currency?: string | null;
-  family?: string | null;
   holdings: { name: string; symbol: string; weight: string }[];
-  sector_weights: Record<string, string>;
-  overview: Record<string, string>;
-  gaps: string[];
 };
 
 type Failure = { stage: string; error_code: string; message: string };
@@ -528,7 +522,6 @@ function ProgressView({
             <div>
               <CardTitle className="progress-fund-name">{run.fund}</CardTitle>
             </div>
-            <Badge>{failed ? "Needs attention" : run.status === "queued" ? "Queued" : "In progress"}</Badge>
           </CardHeader>
           <CardContent>
             <div className="stage-list">
@@ -584,26 +577,20 @@ function highlightReportEntities(
   markdown: string,
   profile: Profile,
 ): { markdown: string; entities: Set<string>; weights: Set<string> } {
-  // Mark weights already written in report prose before highlighting profile names,
-  // so the renderer can style each without introducing nested Markdown emphasis.
   const entities = new Set<string>();
   const weights = new Set<string>();
-  let result = markdown.replace(
-    /(^|\n)(\s*(?:[-*]\s+)?)([^\n(]+?)\s+\((\d+(?:\.\d+)?%)\s+weight\)/g,
-    (_match, lineBreak: string, prefix: string, label: string, weight: string) => {
-      const name = label.trim();
-      entities.add(name);
-      weights.add(weight);
-      return `${lineBreak}${prefix}**${name}** (**${weight}** weight)`;
-    },
-  );
+  // The report renderer owns insight names and weights; collect them for styling.
+  for (const match of markdown.matchAll(/^\*\*(.+?)\*\* \(\*\*(\d+(?:\\?\.\d+)?%)\*\* weight\):/gm)) {
+    const entity = match[1].replace(/\\([\\`*_{}\[\]<>#+.()!|~-])/g, "$1");
+    entities.add(entity);
+    weights.add(match[2].replace("\\.", "."));
+  }
 
   const profileEntities = [
-    ...profile.holdings.map(({ name, weight }) => ({ name, weight })),
-    ...Object.entries(profile.sector_weights).map(([name, weight]) => ({
-      name,
-      weight,
-    })),
+    ...profile.holdings.flatMap(({ name, symbol, weight }) => [
+      { name, weight },
+      ...(symbol ? [{ name: symbol, weight }] : []),
+    ]),
   ].filter(({ name, weight }) => name && weight);
   const entityPattern = profileEntities
     .map(({ name }) => name)
@@ -612,9 +599,13 @@ function highlightReportEntities(
     .join("|");
 
   if (entityPattern) {
-    result = result.replace(
-      new RegExp(`\\b(${entityPattern})\\b`, "gi"),
+    const highlightedOnce = new Set<string>();
+    markdown = markdown.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}])(${entityPattern})(?![\\p{L}\\p{N}])`, "giu"),
       (match, _entity, offset: number, source: string) => {
+        const key = match.toLocaleLowerCase();
+        if (highlightedOnce.has(key)) return match;
+        highlightedOnce.add(key);
         entities.add(match);
         return isInsideMarkdownStrong(source, offset) ? match : `**${match}**`;
       },
@@ -623,10 +614,10 @@ function highlightReportEntities(
 
   for (const { name, weight } of profileEntities) {
     const entityWeightPattern = new RegExp(
-      `\\b${escapeRegExp(name)}\\b([^\\n]{0,240}?)(${escapeRegExp(weight)})(?![\\d.])`,
-      "gi",
+      `(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])([^\\n]{0,240}?)(${escapeRegExp(weight)})(?![\\d.])`,
+      "giu",
     );
-    result = result.replace(
+    markdown = markdown.replace(
       entityWeightPattern,
       (
         match,
@@ -643,7 +634,7 @@ function highlightReportEntities(
     );
   }
 
-  return { markdown: result, entities, weights };
+  return { markdown, entities, weights };
 }
 
 function ReportPanel({ report, profile }: { report: string; profile: Profile }) {
@@ -651,21 +642,17 @@ function ReportPanel({ report, profile }: { report: string; profile: Profile }) 
     /^#[^\r\n]*\r?\n(?:\r?\n)*Generated:[^\r\n]*\r?\n(?:\r?\n)*/,
     "",
   ).replace(/^## Financial health\s*$/im, "");
-  const reportWithoutSnapshot = reportWithoutMetadata
-    .split(/(?=^## )/m)
-    .filter((section) => !/^## Snapshot(?:\s|$)/im.test(section))
-    .join("");
-  const sourcesHeading = reportWithoutSnapshot.match(/\n## Sources\s*\n/i);
+  const sourcesHeading = reportWithoutMetadata.match(/\n## Sources\s*\n/i);
   const reportBody = sourcesHeading
-    ? reportWithoutSnapshot.slice(0, sourcesHeading.index)
-    : reportWithoutSnapshot;
+    ? reportWithoutMetadata.slice(0, sourcesHeading.index)
+    : reportWithoutMetadata;
   const {
     markdown: highlightedReportBody,
     entities: highlightedEntities,
     weights: highlightedWeights,
   } = highlightReportEntities(reportBody, profile);
   const sourcesMarkdown = sourcesHeading
-    ? reportWithoutSnapshot.slice(
+    ? reportWithoutMetadata.slice(
         sourcesHeading.index! + sourcesHeading[0].length,
       )
     : "";
@@ -687,16 +674,12 @@ function ReportPanel({ report, profile }: { report: string; profile: Profile }) 
       const citedSources = numbers.map((number) => sourcesByNumber.get(number));
       // Leave unknown markers untouched rather than linking them to the wrong source.
       if (citedSources.some((source) => !source)) return marker;
-      return (
-        "[" +
-        citedSources
-          .map((source) => {
-            const tooltip = `${source!.title} — ${source!.url}`.replaceAll('"', '\\"');
-            return `[${source!.number}](<${source!.url}> "${tooltip}")`;
-          })
-          .join(", ") +
-        "]"
-      );
+      return citedSources
+        .map((source) => {
+          const tooltip = `${source!.title} — ${source!.url}`.replaceAll('"', '\\"');
+          return `[${source!.number}](<${source!.url}> "${tooltip}")`;
+        })
+        .join(", ");
     },
   );
 
@@ -1068,7 +1051,7 @@ function Workspace({
         <div className="run-heading">
           <div>
             <div className="run-label"><span className="status-dot" /> Completed research <span className="run-label-divider">/</span> {profile.ticker}</div>
-            <h1>{profile.name} (Currency: {profile.currency || "Unknown"})</h1>
+            <h1>{profile.name}</h1>
             <p>Generated: {generatedAt}</p>
           </div>
         </div>

@@ -26,7 +26,7 @@ def test_news_research_remains_active_until_search_finishes(tmp_path, monkeypatc
         pipeline,
         "synthesize",
         lambda *args, **kwargs: SimpleNamespace(
-            company_insights="", sector_insights=""
+            company_insights=(), sector_insights=()
         ),
     )
     events = EventEmitter(

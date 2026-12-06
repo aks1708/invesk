@@ -1,4 +1,4 @@
-"""Focused tests split from test_extraction.py."""
+"""Fund profile construction tests."""
 
 import pytest
 

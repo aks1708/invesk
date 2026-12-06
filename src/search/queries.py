@@ -21,7 +21,7 @@ MAX_SECTOR_QUERIES: Final[int] = 5
 
 @dataclass(frozen=True)
 class SearchConfig:
-    """FR3 caps and degrade flag — configuration, not code (P7).
+    """FR3 search caps and total-failure behavior.
 
     Defaults follow PRD FR3; the composition root overrides them from the
     EXA_* environment variables (contracts/exa.v1.md).

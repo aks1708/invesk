@@ -130,7 +130,7 @@ def holdings_from_frame(frame: Any) -> list[dict[str, Any]]:
     """Boundary adapter: yfinance top-holdings DataFrame → plain dicts.
 
     Verified against yfinance 1.8.0 for ETFs and mutual funds: the weight
-    column is `Holding Percent` (a fraction). Older layouts keep fallbacks.
+    column is `Holding Percent` (a fraction).
     """
     if frame is None or len(frame) == 0:
         return []
@@ -141,7 +141,7 @@ def holdings_from_frame(frame: Any) -> list[dict[str, Any]]:
         # NaN arrives as float nan; drop it at the boundary
         if name is None or (isinstance(name, float) and math.isnan(name)):
             name = ""
-        percent = row.get("Holding Percent", row.get("Percent", row.get("Holding")))
+        percent = row.get("Holding Percent")
         records.append(
             {
                 "symbol": str(symbol).strip(),
@@ -224,8 +224,8 @@ def operations_from_frame(frame: Any, symbol: str) -> dict[str, Any]:
     `Annual Holdings Turnover`, `Total Net Assets`) with one column per
     symbol plus a category average; only the fund's own column is kept.
     Missing entries stay `pd.NA`/NaN and are dropped later by
-    `_finite_number` (P7: re-verify if the boundary changes — the raw
-    `Total Net Assets` figure has unverifiable units and is never read).
+    `_finite_number`; the raw `Total Net Assets` figure has unverifiable
+    units and is never read.
     """
     if frame is None or symbol not in getattr(frame, "columns", ()):
         return {}

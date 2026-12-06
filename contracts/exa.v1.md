@@ -4,9 +4,8 @@ Producer: the `src.search.search` module (FR3). Consumer: downstream pipeline
 stages — synthesis (FR4) — via the `NewsItem` entity. Boundary: the `exa-py`
 SDK (2.28.0, pinned in `pyproject.toml`) calling `Exa.search()`, which wraps
 REST `POST https://api.exa.ai/search` (Exa Public API spec 2.0.0, verified
-against https://exa.ai/docs/exa-spec.yaml on 2026-11-12; swapped from stdlib
-`urllib` to the SDK on 2026-11-12. The Exa contract version is independent of
-the `NewsItem` artifact schema version (currently 2).
+against https://exa.ai/docs/exa-spec.yaml on 2026-11-12). The Exa contract
+version is independent of the `NewsItem` artifact schema version (currently 2).
 
 ## Auth
 
@@ -31,8 +30,7 @@ One SDK call per query — `exa.search(query, **options)`:
 | `contents` | `{"summary": {"query": "Key facts, figures, and dates"}, "text": {"maxCharacters": null, "verbosity": "compact", "includeHtmlTags": false}}` | Request both the per-result summary (query-biased) and the page text (full article, markdown-style, no HTML tags; verbosity=compact excludes navigation/footers) for the FR4 digest |
 
 The SDK converts the snake_case options to the camelCase wire fields shown
-above. The client is constructed with `timeout=30.0` (the previous `urllib`
-read timeout).
+above. The client is constructed with `timeout=30.0`.
 
 ## Response 200
 
@@ -47,8 +45,7 @@ The SDK returns a `SearchResponse` whose `results` are `Result` objects:
 | `result.author`, `result.id`, `result.score` | Unused in v1 |
 
 `requestId`: the SDK does **not** surface it on a 200 response, so successful
-`external_call` events carry no `request_id` (the `x-request-id` header
-fallback is gone with `urllib`). `costDollars`, `searchTime`, `warnings`,
+`external_call` events carry no `request_id`. `costDollars`, `searchTime`, `warnings`,
 `notices`, `resolvedSearchType` are ignored in v1.
 
 ## Errors
@@ -146,6 +143,5 @@ id. The stage then emits `stage_completed` `news_search` with `searches`,
 
 ## Rate/fragility notes
 
-One run makes ≤ `max_searches` Exa calls after a successful extraction. If the
-boundary breaks, restore the previous working version; caps and degrade mode
-are configuration.
+One run makes ≤ `max_searches` Exa calls after a successful extraction. Search
+caps and total-failure behavior are configurable.

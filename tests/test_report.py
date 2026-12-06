@@ -1,11 +1,11 @@
-"""FR5 rendering and artifact-document transformations (constitution P5).
+"""FR5 rendering and artifact-document transformations.
 
 Markdown and versioned artifact documents are tested as pure transformations.
 """
 
 from datetime import UTC, datetime
 
-from src.core.models import FundProfile, Holding, NewsItem, ReportSections
+from src.core.models import FundProfile, Holding, Insight, NewsItem, ReportSections
 from src.reporting.report import (
     fund_profile_document,
     news_document,
@@ -47,8 +47,8 @@ def make_news(**overrides) -> NewsItem:
 
 def make_sections() -> ReportSections:
     return ReportSections(
-        company_insights="Company text. [1]",
-        sector_insights="Sector text. [1]",
+        company_insights=(Insight("Company", "1.38%", "Company text.", (1,)),),
+        sector_insights=(Insight("Industrials", "20.55%", "Sector text.", (1,)),),
     )
 
 
@@ -60,8 +60,8 @@ def test_render_report_has_metadata_data_sections_and_llm_insights():
         make_profile(), [make_news()], make_sections(), generated_at=FIXED_NOW
     )
 
-    assert report.startswith("# Vanguard FTSE 250 UCITS ETF (Currency: GBp)\n")
-    assert "\nGenerated: 12-11-2026 12:00\n" in report
+    assert report.startswith("# Vanguard FTSE 250 UCITS ETF\n")
+    assert "\nGenerated: 12-11-2026\n" in report
     assert "- Fund:" not in report
     assert "## Snapshot" not in report
     assert "Balfour Beatty PLC (1.38%)" not in report
@@ -71,8 +71,8 @@ def test_render_report_has_metadata_data_sections_and_llm_insights():
         "| --- | --- | --- |\n| Total Assets | 2.15 billion | The total market "
         "value of everything the fund owns."
     ) in report
-    assert "## Company insights\n\nCompany text. [1]" in report
-    assert "## Sector insights\n\nSector text. [1]" in report
+    assert "## Company insights\n\n**Company** (**1.38%** weight): Company text. [1]" in report
+    assert "## Sector insights\n\n**Industrials** (**20.55%** weight): Sector text. [1]" in report
 
 
 def test_render_report_financial_health_table_has_context_and_disclaimer():
@@ -136,8 +136,8 @@ def test_render_report_sources_combine_citations_from_both_insight_sections():
         ),
     ]
     sections = ReportSections(
-        company_insights="Company text. [1]",
-        sector_insights="Sector text. [3]",
+        company_insights=(Insight("Company", "1%", "Company text.", (1,)),),
+        sector_insights=(Insight("Sector", "3%", "Sector text.", (3,)),),
     )
 
     report = render_report(make_profile(), news, sections, generated_at=FIXED_NOW)
@@ -158,22 +158,22 @@ def test_render_report_preserves_citation_markers_and_source_numbering():
         ),
     ]
     sections = ReportSections(
-        company_insights="WPP cut its guidance. [2]",
-        sector_insights="The reported development is relevant. [1]",
+        company_insights=(Insight("WPP", "1%", "WPP cut its guidance.", (2,)),),
+        sector_insights=(Insight("Sector", "3%", "The reported development is relevant.", (1,)),),
     )
 
     report = render_report(make_profile(), news, sections, generated_at=FIXED_NOW)
 
-    assert "## Company insights\n\nWPP cut its guidance. [2]" in report
-    assert "## Sector insights\n\nThe reported development is relevant. [1]" in report
+    assert "## Company insights\n\n**WPP** (**1%** weight): WPP cut its guidance. [2]" in report
+    assert "## Sector insights\n\n**Sector** (**3%** weight): The reported development is relevant. [1]" in report
     assert "1. [Balfour wins contract](https://news.example/balfour)" in report
     assert "2. [WPP cuts guidance](https://news.example/wpp)" in report
 
 
 def test_render_report_without_news_says_so():
     uncited_sections = ReportSections(
-        company_insights="No company news was found.",
-        sector_insights="No sector news was found.",
+        company_insights=(),
+        sector_insights=(),
     )
     report = render_report(make_profile(), [], uncited_sections, generated_at=FIXED_NOW)
 

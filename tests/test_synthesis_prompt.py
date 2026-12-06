@@ -1,4 +1,4 @@
-"""Focused tests split from test_synthesis.py."""
+"""Synthesis prompt construction tests."""
 
 from dataclasses import replace
 
@@ -69,8 +69,8 @@ def test_build_prompt_carries_task_simple_language_fund_data_and_news():
     assert "Write in English only." in prompt
     assert "percentages as percents (10%, never 0.1)" in prompt
     assert "Write in simple, everyday language for a general reader." in prompt
-    assert '"company_insights": "..."' in prompt
-    assert '"sector_insights": "..."' in prompt
+    assert '"company_insights": [' in prompt
+    assert '"sector_insights": [' in prompt
     assert "Write several substantive sentences" in prompt
     assert "relevant risk or opportunity" in prompt
     assert "explain it briefly in plain words the first time it appears" in prompt
@@ -101,18 +101,12 @@ def test_build_prompt_partitions_news_by_holding_or_sector_entity():
             url="https://www.bb.com/b",
             related=("Industrials",),
         ),
-        news(  # an untagged item stays in the company block
-            title="Wire report",
-            url="https://wire.example/w",
-            related=(),
-        ),
     )
     prompt = build_prompt(profile, items)
 
     company_block = prompt.split("Company news:", 1)[1].split("Sector news:", 1)[0]
     sector_block = prompt.split("Sector news:", 1)[1]
     assert "[S1] [about: Balfour Beatty PLC]" in company_block
-    assert "Wire report" in company_block
     assert "[S2] [about: Industrials]" in sector_block
     assert "Balfour Beatty wins contract" not in sector_block
 
@@ -147,14 +141,6 @@ def test_news_for_prompt_keeps_the_top_items_per_entity_in_run_order():
         "https://e.example/3",
         "https://s.example/a",
     ]
-
-
-def test_news_for_prompt_caps_untagged_items_too():
-    items = [
-        news(title=f"Wire {i}", url=f"https://w.example/{i}", related=())
-        for i in range(5)
-    ]
-    assert len(news_for_prompt(items)) == MAX_ITEMS_PER_ENTITY
 
 
 def test_news_for_prompt_keeps_everything_under_the_cap():

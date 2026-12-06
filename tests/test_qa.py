@@ -23,7 +23,7 @@ NOW = datetime(2026, 11, 24, tzinfo=UTC)
 def write_run(path: Path, *, news=None) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     (path / "report.md").write_text(
-        "# Sample Fund (Currency: USD)\nGenerated: 24-11-2026 00:00\n"
+        "# Sample Fund\nGenerated: 24-11-2026\n"
         "## Sources\n\n2. [Article](https://example.test/2)\n",
         encoding="utf-8",
     )

@@ -34,7 +34,7 @@ response preserves input order.
 | `truncate` | `True` | The client/server truncates to the model context; the explicit character bound keeps the input deterministic and avoids embedding most of a long article |
 
 Client options: `Client(timeout=120.0)`. The composition root builds the
-client; the SDK import is deferred (constitution P3).
+client; the SDK import is deferred until the client factory is called.
 
 ## Response (an `EmbedResponse`)
 
@@ -89,7 +89,7 @@ related coverage, because embeddings capture relatedness as well as sameness.
 | `max_chars` | `DEDUPE_MAX_CHARS` | `4000` | Page-text prefix included in the embedding input |
 
 Invalid values are rejected before any provider call. The threshold and
-character bound are configuration, not code (P7).
+character bound are configuration values.
 
 ## Instrumentation
 

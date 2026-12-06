@@ -1,23 +1,38 @@
 """Build the bounded prompt sent to the synthesis model."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from src.core.formatting import format_percent
 from src.core.models import FundProfile, NewsItem
 
 CORRECTIVE_TEXT_LIMIT: Final[int] = 4000
+MAX_INSIGHTS_PER_SECTION: Final[int] = 5
 
 
-def _news_line(item: NewsItem, source_number: int) -> str:
+@dataclass(frozen=True)
+class InsightTarget:
+    """A report insight slot whose identity and weight come from fund data."""
+
+    id: str
+    name: str
+    weight: str
+    source_numbers: tuple[int, ...] = ()
+
+
+def _news_line(
+    item: NewsItem, source_number: int, *, about: str | None = None
+) -> str:
     """One NewsItem → a prompt line with a stable source token.
 
     The summary and the full article text ride along (FR3); the model is told
     to use them for depth, not to quote them wholesale.
     """
-    about = f" [about: {item.related[0]}]" if item.related else ""
+    entity = about or (item.related[0] if item.related else None)
+    about_text = f" [about: {entity}]" if entity else ""
     line = (
-        f"- [S{source_number}]{about} {item.title} — {item.source} "
+        f"- [S{source_number}]{about_text} {item.title} — {item.source} "
         f"({item.published or 'date unknown'}): "
         f"{item.summary or 'no summary'} {item.url}"
     )
@@ -31,19 +46,85 @@ def partition_news(
 ) -> tuple[list[NewsItem], list[NewsItem]]:
     """NewsItem[] → (company news, sector news) for the FR4 prompt.
 
-    An item whose queried entity is one of the fund's sector weights feeds
-    the sector-insights section; everything else (its query targeted a
-    holding) feeds company insights. Order is preserved within each block.
+    Results feed every section named in their related targets.
+    Order is preserved within each block.
     """
     company: list[NewsItem] = []
     sector: list[NewsItem] = []
+    company_entities = {holding.name for holding in profile.holdings}
+    sector_entities = set(profile.sector_weights)
     for item in news:
-        entity = item.related[0] if item.related else None
-        if entity is not None and entity in profile.sector_weights:
-            sector.append(item)
-        else:
+        related = set(item.related)
+        is_company = bool(related & company_entities)
+        is_sector = bool(related & sector_entities)
+        if is_company:
             company.append(item)
+        if is_sector:
+            sector.append(item)
     return company, sector
+
+
+def build_insight_targets(
+    profile: FundProfile,
+    news: Sequence[NewsItem],
+    *,
+    source_numbers: Mapping[str, int] | None = None,
+) -> dict[str, tuple[InsightTarget, ...]]:
+    """Choose up to five searched entities per section in fund-weight order."""
+    company_news, sector_news = partition_news(profile, news)
+    company_entities = {entity for item in company_news for entity in item.related}
+    sector_entities = {entity for item in sector_news for entity in item.related}
+    if source_numbers is None:
+        source_numbers = {item.url: index for index, item in enumerate(news, start=1)}
+    companies = tuple(
+        InsightTarget(
+            f"C{index}",
+            holding.name,
+            format_percent(holding.weight),
+            tuple(
+                source_numbers[item.url]
+                for item in company_news
+                if holding.name in item.related and item.url in source_numbers
+            ),
+        )
+        for index, holding in enumerate(
+            (
+                holding
+                for holding in sorted(
+                    profile.holdings, key=lambda holding: holding.weight, reverse=True
+                )
+                if holding.name in company_entities
+            ),
+            start=1,
+        )
+        if index <= MAX_INSIGHTS_PER_SECTION
+    )
+    sectors = tuple(
+        InsightTarget(
+            f"S{index}",
+            sector,
+            format_percent(weight),
+            tuple(
+                source_numbers[item.url]
+                for item in sector_news
+                if sector in item.related and item.url in source_numbers
+            ),
+        )
+        for index, (sector, weight) in enumerate(
+            (
+                (sector, weight)
+                for sector, weight in sorted(
+                    profile.sector_weights.items(),
+                    key=lambda item: item[1],
+                    reverse=True,
+                )
+                if sector in sector_entities
+            ),
+            start=1,
+        )
+        if index <= MAX_INSIGHTS_PER_SECTION
+    )
+    return {"company_insights": companies, "sector_insights": sectors}
 
 
 #: FR4 prompt budget: at most this many news items per entity are fed to
@@ -56,20 +137,25 @@ MAX_ITEMS_PER_ENTITY: Final[int] = 3
 def news_for_prompt(news: Sequence[NewsItem]) -> list[NewsItem]:
     """NewsItem[] → the digest for the FR4 prompt.
 
-    Keeps the first MAX_ITEMS_PER_ENTITY items per related entity (run
-    order, so the highest-relevance results win) — enough for a
-    comprehensive section per entity without an unbounded reply. Items
-    without a related entity share one capped bucket.
+    Keeps up to MAX_ITEMS_PER_ENTITY items per related entity (run order, so
+    the highest-relevance results win). A deduplicated article can target
+    several entities and is included while at least one target remains under
+    its cap.
     """
-    counts: dict[str | None, int] = {}
+    counts: dict[str, int] = {}
     selected: list[NewsItem] = []
     for item in news:
-        entity = item.related[0] if item.related else None
-        count = counts.get(entity, 0)
-        if count >= MAX_ITEMS_PER_ENTITY:
+        entities = tuple(dict.fromkeys(item.related))
+        eligible = [
+            entity
+            for entity in entities
+            if counts.get(entity, 0) < MAX_ITEMS_PER_ENTITY
+        ]
+        if not eligible:
             continue
-        counts[entity] = count + 1
         selected.append(item)
+        for entity in eligible:
+            counts[entity] = counts.get(entity, 0) + 1
     return selected
 
 
@@ -78,6 +164,7 @@ def build_prompt(
     news: Sequence[NewsItem],
     *,
     source_numbers: Mapping[str, int] | None = None,
+    insight_targets: Mapping[str, Sequence[InsightTarget]] | None = None,
 ) -> str:
     """FundProfile + NewsItem[] → the single Gemma user prompt.
 
@@ -90,6 +177,10 @@ def build_prompt(
     """
     if source_numbers is None:
         source_numbers = {item.url: index for index, item in enumerate(news, start=1)}
+    if insight_targets is None:
+        insight_targets = build_insight_targets(
+            profile, news, source_numbers=source_numbers
+        )
     lines = [
         "You write only the company insights and sector insights for an "
         "investment-research report about a fund.",
@@ -140,6 +231,22 @@ def build_prompt(
     else:
         lines.append("- Top holdings: not available")
     lines.append("")
+    lines.append("Insight targets (fixed by fund data; do not rename or reorder):")
+    for section, title in (
+        ("company_insights", "Companies"),
+        ("sector_insights", "Sectors"),
+    ):
+        targets = insight_targets.get(section, ())
+        lines.append(f"{title}:")
+        if targets:
+            lines.extend(
+                f"- {target.id}: {target.name} (fund weight {target.weight}; "
+                f"evidence source tokens {', '.join(f'S{number}' for number in target.source_numbers)})"
+                for target in targets
+            )
+        else:
+            lines.append("- none")
+    lines.append("")
     company_news, sector_news = partition_news(profile, news)
     lines.append(
         "News (the top few items per company or sector; each item is tagged "
@@ -150,20 +257,24 @@ def build_prompt(
     if company_news or sector_news:
         lines.append("Company news:")
         for item in company_news:
-            lines.append(_news_line(item, source_numbers[item.url]))
+            holding_names = {holding.name for holding in profile.holdings}
+            about = next((entity for entity in item.related if entity in holding_names), None)
+            lines.append(_news_line(item, source_numbers[item.url], about=about))
         lines.append("Sector news:")
         for item in sector_news:
-            lines.append(_news_line(item, source_numbers[item.url]))
+            sector_names = set(profile.sector_weights)
+            about = next((entity for entity in item.related if entity in sector_names), None)
+            lines.append(_news_line(item, source_numbers[item.url], about=about))
     else:
         lines.append(
             "- No news items were found in this run's searches; "
-            "both insight sections must say that."
+            "return empty arrays for both insight sections."
         )
     lines += [
         "",
         "Output: reply with ONLY one JSON object — no markdown, no code "
-        "fences, no commentary — with exactly these keys:",
-        '{"company_insights": "...", "sector_insights": "..."}',
+        "fences, no commentary — with exactly these keys and fields:",
+        '{"company_insights": [{"id": "C1", "text": "...", "citations": ["S1"]}], "sector_insights": [{"id": "S1", "text": "...", "citations": ["S2"]}]}',
         "- company_insights: a detailed, informative section on companies "
         "covered by the company news, grouped by company. Do not stop at "
         "reciting events: for each material development, explain what "
@@ -179,7 +290,10 @@ def build_prompt(
         "impacts, and do not predict share-price moves or give buy/sell "
         "advice. Cite each factual claim and the source-grounded reasoning "
         "with the exact source token shown beside the relevant news item "
-        "(for example [S1]); do not invent source tokens. Leave companies "
+        "(for example [S1]); do not invent source tokens. Write only the body "
+        "text for the fixed target IDs above; do not output names, weights, "
+        "headings, Markdown, URLs, or citation markers in text. Put evidence "
+        "tokens only in the citations field. Leave companies "
         "without news out rather than guessing.",
         "- sector_insights: a detailed, informative section on sectors "
         "covered by the sector news, grouped by sector. Do not just list "
@@ -194,9 +308,15 @@ def build_prompt(
         "impacts, and do not predict share-price moves or give buy/sell "
         "advice. Cite each factual claim and the source-grounded reasoning "
         "with the exact source token shown beside the relevant news item "
-        "(for example [S1]); do not invent source tokens.",
-        "Every key in the object is required — never omit a key and never "
-        "leave one empty. Keep the writing simple and easy to understand. "
+        "(for example [S1]); do not invent source tokens. Write only the body "
+        "text for the fixed target IDs above; do not output names, weights, "
+        "headings, Markdown, URLs, or citation markers in text. Put evidence "
+        "tokens only in the citations field.",
+        "Each entry must contain exactly id, text, and citations. Return one "
+        "entry for every supplied target, in the supplied order, using its exact ID. "
+        "Citations must be a non-empty list of exact source tokens supplied above. "
+        "An empty insight list is required when that category has no targets. "
+        "Keep the writing simple and easy to understand. "
         "Make any necessary jargon explanation read as part of the insight "
         "and its reasoning, not as a separate definition.",
         "Length: keep the whole reply within about 1500 words. For each "
@@ -212,7 +332,7 @@ def request_messages(prompt: str) -> list[dict[str, Any]]:
     """The chat messages (contracts/ollama.v1.md).
 
     One user message — the task, simple-language guidance, fund data, news,
-    and output schema. FR4 intentionally keeps its existing request shape.
+    and output schema. FR4 sends the complete task in one user message.
     Plain dicts — the SDK converts them to its typed models, keeping this
     module free of SDK imports.
     """
@@ -239,6 +359,7 @@ def corrective_prompt(prompt: str, reason: str, previous_text: str | None) -> st
         f"{prompt}\n\n"
         f"Your previous reply was invalid: {reason}\n\n"
         f"{previous}\n\n"
-        "Reply again with only the corrected JSON object. Every key in the "
-        "output schema is required — do not omit any, and leave none empty."
+        "Reply again with only the corrected JSON object. Include both "
+        "section arrays, one non-empty body and valid citations for every "
+        "supplied target, and no entries for a section with no targets."
     )

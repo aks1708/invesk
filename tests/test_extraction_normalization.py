@@ -1,4 +1,4 @@
-"""Focused tests split from test_extraction.py."""
+"""Yahoo payload normalization tests."""
 
 import pandas as pd
 import pytest
@@ -94,16 +94,6 @@ def test_holdings_from_frame_converts_the_dataframe():
     assert holdings_from_frame(frame) == [
         {"symbol": "BBY.L", "name": "Balfour Beatty PLC", "percent": 0.0138},
         {"symbol": "PSN.L", "name": "Persimmon PLC", "percent": 0.0131},
-    ]
-
-
-def test_holdings_from_frame_falls_back_to_legacy_columns():
-    frame = pd.DataFrame(
-        {"Name": ["Old Layout PLC"], "Percent": ["1.38%"]},
-        index=pd.Index(["OLD.L"], name="Symbol"),
-    )
-    assert holdings_from_frame(frame) == [
-        {"symbol": "OLD.L", "name": "Old Layout PLC", "percent": "1.38%"},
     ]
 
 

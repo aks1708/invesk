@@ -288,18 +288,6 @@ class RunManager:
                 {
                     "report": run.report,
                     "profile": run.profile,
-                    "articles": [
-                        {
-                            "source_number": number,
-                            "title": item.title,
-                            "url": item.url,
-                            "source": item.source,
-                            "published": item.published,
-                            "summary": item.summary,
-                            "content": item.content,
-                        }
-                        for number, item in enumerate(run.news, start=1)
-                    ],
                 }
             )
         return result

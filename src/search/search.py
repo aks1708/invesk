@@ -8,7 +8,7 @@ NewsItem[]. Individual search failures are logged and skipped; a total failure
 degrades to no news (fund-data-only report later) via the config flag, or
 raises SearchError when the flag is off. Dependencies (the Exa client, the
 event emitter, the clock, the config) arrive by parameter, never at import
-time (constitution P3). Events are emitted from the orchestrator thread only;
+time. Events are emitted from the orchestrator thread only;
 workers just return their outcomes.
 """
 
@@ -55,8 +55,8 @@ class ExaClient(Protocol):
 
 
 def exa_client(api_key: str) -> ExaClient:
-    """The real client constructor, bound at the composition root (P3)."""
-    from exa_py import Exa  # deferred third-party import (P3)
+    """Construct the real client at the composition root."""
+    from exa_py import Exa  # defer the third-party import until needed
 
     return Exa(api_key, timeout=EXA_TIMEOUT_SECONDS)
 

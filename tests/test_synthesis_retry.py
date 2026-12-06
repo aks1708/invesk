@@ -24,7 +24,7 @@ class FakeOllama:
 
 def test_synthesize_retries_one_malformed_reply_then_returns_valid_sections():
     malformed = '{"company_insights": "only one section"}'
-    client = FakeOllama([malformed, raw_sections()])
+    client = FakeOllama([malformed, '{"company_insights": [], "sector_insights": []}'])
     events = EventEmitter(
         run_id="run-test", clock=lambda: FIXED_NOW, sink=io.StringIO()
     )
@@ -32,8 +32,8 @@ def test_synthesize_retries_one_malformed_reply_then_returns_valid_sections():
     sections = synthesize(make_profile(), (), ollama=client, events=events)
 
     assert sections == ReportSections(
-        company_insights="Balfour Beatty won a contract and its order book is full.",
-        sector_insights="Construction demand is expected to keep rising.",
+        company_insights=(),
+        sector_insights=(),
     )
     assert len(client.calls) == 2
     first_prompt = client.calls[0]["messages"][0]["content"]

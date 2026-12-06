@@ -4,6 +4,7 @@ import json
 
 from src.core.models import (
     FundProfile,
+    Insight,
     Holding,
     NewsItem,
     ReportSections,
@@ -52,8 +53,8 @@ def news(
 def raw_sections(**overrides) -> str:
     """A syntactically valid reply body; `overrides` break it on purpose."""
     data = {
-        "company_insights": "Balfour Beatty won a contract and its order book is full.",
-        "sector_insights": "Construction demand is expected to keep rising.",
+        "company_insights": [{"name": "Balfour Beatty PLC", "weight": "1%", "text": "Balfour Beatty won a contract and its order book is full.", "citations": ["S1"]}],
+        "sector_insights": [{"name": "Industrials", "weight": "12%", "text": "Construction demand is expected to keep rising.", "citations": ["S1"]}],
     }
     data.update(overrides)
     return json.dumps(data)
